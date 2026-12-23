@@ -5,7 +5,7 @@ import { del, get, post } from '../../lib/api';
 import { fullDate, timeAgo } from '../../lib/format';
 import { useAction } from '../../lib/hooks';
 import type { Mailbox } from '../../lib/types';
-import { UPSTREAM_REPO } from '../../../shared/constants';
+import { UPSTREAM_BRANCH, UPSTREAM_REPO } from '../../../shared/constants';
 import { Button } from '../../components/ui/button';
 import { Checkbox, Field, Input, PasswordInput, Select } from '../../components/ui/form';
 import { Alert, Badge, Card, CardHeader, CopyButton, EmptyState, PageHeader } from '../../components/ui/misc';
@@ -29,7 +29,7 @@ const SCOPES = [
   { id: 'modify', label: 'Organize mail', hint: 'Mark read, archive, label, move to spam or trash.' },
 ];
 
-const DOCS_URL = `https://github.com/${UPSTREAM_REPO}/blob/main/API.md`;
+const DOCS_URL = `https://github.com/${UPSTREAM_REPO}/blob/${UPSTREAM_BRANCH}/API.md`;
 
 export function ApiKeysSettings() {
   const keys = useQuery({ queryKey: ['api-keys'], queryFn: () => get<ApiKey[]>('/account/api-keys') });

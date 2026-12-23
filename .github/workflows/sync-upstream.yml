@@ -9,19 +9,21 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'Upstream branch or tag to update to (default: latest release, else main)'
+        description: 'Upstream branch or tag to update to (default: latest release, else deploy)'
         required: false
 
 permissions:
   contents: write
 
 env:
-  # The original OpenInbox repository. Keep in sync with UPSTREAM_REPO in src/shared/constants.ts.
-  UPSTREAM: sums001/OpenInbox
+  # The repository this copy came from. Keep in sync with UPSTREAM_REPO and UPSTREAM_BRANCH in
+  # src/shared/constants.ts.
+  UPSTREAM: devrkb21/OpenInbox
+  UPSTREAM_BRANCH: deploy
 
 jobs:
   sync:
-    if: github.repository != 'sums001/OpenInbox'
+    if: github.repository != 'devrkb21/OpenInbox'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

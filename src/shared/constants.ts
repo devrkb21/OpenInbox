@@ -2,9 +2,12 @@
 
 export const APP_NAME = 'OpenInbox';
 
-// The upstream repository, used for the in-app "update available" notice. Forks and Deploy
-// button copies keep pointing here so they hear about new releases.
-export const UPSTREAM_REPO = 'sums001/OpenInbox';
+// Where this version comes from: the "update available" notice, the Sync upstream action and the
+// links to the docs use it. This is the fork whose deploy branch has the Inbox API and what the
+// mobile app needs, so copies made from it must get their updates from it: a sync from
+// sums001/OpenInbox would take those features away.
+export const UPSTREAM_REPO = 'devrkb21/OpenInbox';
+export const UPSTREAM_BRANCH = 'deploy';
 
 // Cloudflare free-plan limits the dashboard measures against. Daily limits reset at 00:00 UTC.
 export const FREE_LIMITS = {
