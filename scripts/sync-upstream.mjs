@@ -17,9 +17,7 @@ if (process.env.GITHUB_EVENT_NAME === 'schedule') {
   process.exit(0);
 }
 
-// Keep both in sync with UPSTREAM_REPO and UPSTREAM_BRANCH in src/shared/constants.ts.
-const upstream = process.env.UPSTREAM || 'devrkb21/OpenInbox';
-const branch = process.env.UPSTREAM_BRANCH || 'deploy';
+const upstream = process.env.UPSTREAM || 'sums001/OpenInbox';
 const requested = process.argv[2]?.trim();
 const sh = (cmd, opts = {}) => execSync(cmd, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], ...opts }).trim();
 
@@ -33,7 +31,7 @@ async function latestRelease() {
   }
 }
 
-const ref = requested || (await latestRelease()) || branch;
+const ref = requested || (await latestRelease()) || 'main';
 const dir = mkdtempSync(join(tmpdir(), 'openinbox-upstream-'));
 console.log(`Fetching ${upstream}@${ref}`);
 sh(`git clone --depth 1 --branch ${ref} https://github.com/${upstream}.git "${dir}"`);

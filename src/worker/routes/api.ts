@@ -13,7 +13,9 @@ import { all, first, placeholders, run } from '../db/db';
 import { loadSettings } from '../db/settings';
 import { assertMessage, assertThread } from '../auth/access';
 import { clientIp, currentUser } from '../auth/middleware';
-import { assertKeyMailbox, currentKey, keyMailboxes, requireScope } from '../auth/api-key';
+import { assertKeyMailbox, assertWrites, currentKey, keyMailboxes, requireScope } from '../auth/api-key';
+import { ROWS_PER_THREAD_ACTION, rowsPerSend } from '../auth/rate-limit';
+import { cursorSince } from '../db/sequence';
 import { badRequest, conflict, HttpError, notFound } from '../lib/errors';
 import { audit } from '../services/audit';
 import { parseJson } from '../lib/json';
@@ -134,6 +136,7 @@ api.post('/threads/actions', requireScope('modify'), async (c) => {
         ...allowed,
       )
     : [];
+  if (rows.length) await assertWrites(c, rows.length * ROWS_PER_THREAD_ACTION);
   await applyThreadAction(c.env, await loadSettings(c.env.DB), rows.map((r) => ({ id: r.id, mailboxId: r.mailbox_id })), input.action, {
     labelId: input.labelId,
     until: input.until,
@@ -148,6 +151,9 @@ api.post('/threads/actions/view', requireScope('modify'), async (c) => {
   if (input.action === 'delete' && input.view !== 'trash' && input.view !== 'spam') throw badRequest('Only Trash and Spam can be deleted for good. Move the conversations to Trash first.');
   const mailboxIds = await mailboxScope(c, String(input.mailbox));
   const { threads, nextCursor } = await viewThreadIds(c.env.DB, { mailboxIds, view: input.view, userId: currentUser(c).id, cursor: input.cursor, limit: VIEW_ACTION_BATCH });
+  // Counts toward the day's writes like /threads/actions. A refused batch changes nothing, so
+  // sending the same cursor again tomorrow picks up where it stopped.
+  if (threads.length) await assertWrites(c, threads.length * ROWS_PER_THREAD_ACTION);
   await applyThreadAction(c.env, await loadSettings(c.env.DB), threads, input.action, { labelId: input.labelId, until: input.until });
   return c.json({ ok: true, count: threads.length, nextCursor });
 });
@@ -198,7 +204,7 @@ api.get('/messages', requireScope('read'), async (c) => {
   } else if (c.req.query('since') !== undefined) {
     const since = Number(c.req.query('since'));
     if (!Number.isFinite(since)) throw badRequest('since must be milliseconds since the epoch.');
-    after = await seqBefore(db, mailboxIds, since);
+    after = await cursorSince(db, since);
   }
   if (!mailboxIds.length) return c.json({ messages: [], nextCursor: String(after) });
   const rows = await all<MessageListRow>(
@@ -238,19 +244,6 @@ api.get('/messages', requireScope('read'), async (c) => {
     nextCursor: String(rows.at(-1)?.seq ?? after),
   });
 });
-
-// The sequence number just before the first message created at or after `since`; with none, the
-// latest number, so polling starts from now.
-async function seqBefore(db: D1Database, mailboxIds: number[], since: number): Promise<number> {
-  const first = mailboxIds.length
-    ? await db
-        .prepare(`SELECT MIN(seq) AS seq FROM messages WHERE mailbox_id IN (${placeholders(mailboxIds.length)}) AND created_at >= ? AND seq IS NOT NULL`)
-        .bind(...mailboxIds, since)
-        .first<{ seq: number | null }>()
-    : null;
-  if (first?.seq) return first.seq - 1;
-  return (await db.prepare("SELECT value FROM sequences WHERE name = 'messages'").first<{ value: number }>())?.value ?? 0;
-}
 
 api.get('/messages/:id', requireScope('read'), async (c) => {
   const m = await assertMessage(c.env.DB, currentUser(c), intParam(c, 'id'));
@@ -324,6 +317,7 @@ api.post('/messages', requireScope('send'), async (c) => {
     const parent = await first<{ mailbox_id: number }>(db, 'SELECT mailbox_id FROM messages WHERE id = ?', input.inReplyTo);
     if (!parent || parent.mailbox_id !== from.mailbox_id) throw badRequest('inReplyTo must be a message in the same mailbox as from.');
   }
+  await assertWrites(c, rowsPerSend(input.to.length + input.cc.length + input.bcc.length));
   // Attachments go through the same R2 uploads as the web composer.
   const uploadIds: string[] = [];
   if (input.attachments.length) {

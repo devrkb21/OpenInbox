@@ -38,18 +38,20 @@ export async function handleScheduled(controller: ScheduledController, env: Env)
   }
   await safely('queue', () => processQueue(env));
   await safely('snooze', () => wakeSnoozed(env.DB));
-  // Mail other apps sent through a provider: up to 5 requests for the content.
-  await safely('provider-sent', () => importProviderSent(env));
   const minute = new Date(controller.scheduledTime).getUTCMinutes();
+  const logoMinute = minute % 10 === 5 && settings.senderLogos === 'on';
+  // Mail other apps sent through a provider: up to 5 requests for the content, so not in the
+  // minute the sender logos use.
+  if (!logoMinute) await safely('provider-sent', () => importProviderSent(env));
   if (minute % 10 === 0) {
     await safely('unparsed', () => retryUnparsed(env));
     await safely('reparse', () => reparseQueued(env));
     await safely('domains', () => refreshPendingDomains(env));
     await safely('webhooks', () => upgradeWebhooks(env, settings));
   }
-  // Up to 25 lookups, so on their own minute: they don't share the free plan's 50 subrequests
-  // per invocation with the 10-minute jobs above.
-  if (minute % 10 === 5 && settings.senderLogos === 'on') await safely('sender-logos', () => refreshSenderLogos(env));
+  // Up to 33 requests, so on their own minute: they share the free plan's 50 subrequests per
+  // invocation only with the send queue, not with the 10-minute jobs above.
+  if (logoMinute) await safely('sender-logos', () => refreshSenderLogos(env));
   // Domains, on minutes of their own for the same reason: once an hour, zones new in the Cloudflare
   // accounts are added; every other free minute, a few setup steps of domains still being set up.
   if (minute % 10 === 0 || minute % 10 === 5) return;

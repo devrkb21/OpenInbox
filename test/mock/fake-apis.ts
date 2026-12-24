@@ -59,6 +59,8 @@ export interface FakeState {
   release: { tag_name: string; html_url: string; body: string } | null;
   // Public DNS (cloudflare-dns.com): TXT records by name. Files served at https://logos.test/<path>.
   publicTxt: Record<string, string[]>;
+  // Names whose lookup answers SERVFAIL.
+  publicTxtFailing: string[];
   logos: Record<string, string>;
   // Web Push services (FCM, Mozilla, Apple, Windows): every push received, and a status to answer
   // per endpoint path (default 201), e.g. 410 for a subscription the browser has dropped.
@@ -104,6 +106,7 @@ export function createFakeState(): FakeState {
     cfSending: { entitled: true, failNext: 0, emails: [] },
     release: { tag_name: 'v1.0.0', html_url: 'https://github.com/example/openinbox/releases/tag/v1.0.0', body: 'First release.' },
     publicTxt: {},
+    publicTxtFailing: [],
     logos: {},
     push: { received: [], status: {} },
     requests: [],
@@ -169,6 +172,7 @@ export async function handleFake(state: FakeState, req: Request): Promise<Respon
   if (url.hostname === 'cloudflare-dns.com' && path === '/dns-query') {
     state.requests.push({ method: req.method, url: `doh${url.search}` });
     const name = url.searchParams.get('name') ?? '';
+    if (state.publicTxtFailing.includes(name)) return json({ Status: 2 });
     const txt = state.publicTxt[name] ?? [];
     return json({ Status: txt.length ? 0 : 3, Answer: txt.map((data) => ({ name, type: 16, TTL: 300, data: `"${data}"` })) });
   }

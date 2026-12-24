@@ -5,10 +5,10 @@ import { del, get, patch, post, errorText } from '../../lib/api';
 import { num, timeAgo } from '../../lib/format';
 import { useAction, useInvalidate } from '../../lib/hooks';
 import { cn } from '../../lib/utils';
-import { PROVIDER_INFO, tokenTemplateUrl, type ProviderType } from '../../../shared/constants';
+import { allAccountsTokenUrl, PROVIDER_INFO, tokenTemplateUrl, type ProviderType } from '../../../shared/constants';
 import type { PermissionCheck, ProviderInfo } from '../../lib/types';
 import { Button, IconButton } from '../../components/ui/button';
-import { Field, Input, PasswordInput, SegmentedControl, Select } from '../../components/ui/form';
+import { Checkbox, Field, Input, PasswordInput, SegmentedControl, Select } from '../../components/ui/form';
 import { Alert, Badge, Card, CardHeader, Meter, PageHeader, PageSpinner, StatusDot, StatusPill } from '../../components/ui/misc';
 import { ConfirmDialog, Dialog, Menu, MenuItem, MenuSeparator } from '../../components/ui/overlay';
 import { PermissionList } from '../setup/SetupPage';
@@ -193,6 +193,11 @@ function ProviderCard({ provider: p, onChanged }: { provider: ProviderInfo; onCh
           </MenuItem>
         </Menu>
       </div>
+      {p.othersCapped && (
+        <p className="border-t border-border px-5 py-2.5 text-xs text-muted text-pretty">
+          200 messages from other apps were stored today. The rest of today's are counted toward the limits but not shown in Sent.
+        </p>
+      )}
       {PROVIDER_INFO[p.type].hasDomainApi && (p.domains.length > 0 || unconfigured.length > 0) && (
         <div className="border-t border-border">
           {p.domains.map((d) => (
@@ -457,6 +462,7 @@ function EditProviderDialog({ provider: p, onClose, onSaved }: { provider: Provi
   const [priority, setPriority] = useState(String(p.priority));
   const [config, setConfig] = useState<Record<string, string>>(Object.fromEntries(Object.entries(p.config).map(([k, v]) => [k, String(v)])));
   const [secret, setSecret] = useState('');
+  const [others, setOthers] = useState(p.sentByOthers);
   const { run, busy } = useAction();
   return (
     <Dialog
@@ -480,6 +486,7 @@ function EditProviderDialog({ provider: p, onClose, onSaved }: { provider: Provi
                     monthlyLimit: monthly ? Number(monthly) : null,
                     priority: Number(priority) || 0,
                     config: p.type === 'smtp' ? { ...config, port: Number(config.port) } : config,
+                    ...(p.type === 'resend' && others !== p.sentByOthers ? { sentByOthers: others } : {}),
                   });
                   if (secret) await post(`/admin/providers/${p.id}/webhook-secret`, { secret });
                   onSaved();
@@ -525,9 +532,17 @@ function EditProviderDialog({ provider: p, onClose, onSaved }: { provider: Provi
           )}
         </div>}
         {p.type === 'resend' && (
+          <Checkbox
+            label="Mail other apps send through this account"
+            hint="Counts mail your other apps send through Resend toward its limits, and shows it in Sent when it comes from an address with a mailbox. Each message costs a few database writes, and at most 200 a day are stored with their content; the rest are only counted. Showing the content needs a full-access API key."
+            checked={others}
+            onChange={setOthers}
+          />
+        )}
+        {p.type === 'resend' && (
           <Field
             label="Webhook signing secret"
-            hint="Only if you registered the webhook yourself in the Resend dashboard (whsec_…). Choose the email.sent, email.delivered, email.bounced and email.complained events: email.sent shows mail your other apps send through Resend."
+            hint="Only if you registered the webhook yourself in the Resend dashboard (whsec_…). Choose the email.delivered, email.bounced and email.complained events, and email.sent if mail other apps send is on."
           >
             <Input value={secret} onChange={(e) => setSecret(e.target.value)} placeholder="whsec_..." className="font-mono" />
           </Field>
@@ -607,6 +622,13 @@ function CloudflareSection() {
               <a href={tokenTemplateUrl()} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-xs font-medium text-primary-text hover:underline">
                 Create a token with every permission filled in <ExternalLink className="h-3 w-3" />
               </a>
+              <p className="text-xs text-muted text-pretty">
+                Domains in more than one Cloudflare account?{' '}
+                <a href={allAccountsTokenUrl()} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 font-medium text-primary-text hover:underline">
+                  Create a token for all your accounts <ExternalLink className="h-3 w-3" />
+                </a>
+                . It can change Workers and DNS in every account you belong to, so use it only if they're all yours.
+              </p>
             </form>
           )}
           <dl className="grid grid-cols-[110px_1fr] gap-y-1.5 text-[12.5px]">

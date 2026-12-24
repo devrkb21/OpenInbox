@@ -5,7 +5,7 @@ import { del, get, post } from '../../lib/api';
 import { fullDate, timeAgo } from '../../lib/format';
 import { useAction } from '../../lib/hooks';
 import type { Mailbox } from '../../lib/types';
-import { UPSTREAM_BRANCH, UPSTREAM_REPO } from '../../../shared/constants';
+import { UPSTREAM_REPO } from '../../../shared/constants';
 import { Button } from '../../components/ui/button';
 import { Checkbox, Field, Input, PasswordInput, Select } from '../../components/ui/form';
 import { Alert, Badge, Card, CardHeader, CopyButton, EmptyState, PageHeader } from '../../components/ui/misc';
@@ -29,7 +29,7 @@ const SCOPES = [
   { id: 'modify', label: 'Organize mail', hint: 'Mark read, archive, label, move to spam or trash.' },
 ];
 
-const DOCS_URL = `https://github.com/${UPSTREAM_REPO}/blob/${UPSTREAM_BRANCH}/API.md`;
+const DOCS_URL = `https://github.com/${UPSTREAM_REPO}/blob/main/API.md`;
 
 export function ApiKeysSettings() {
   const keys = useQuery({ queryKey: ['api-keys'], queryFn: () => get<ApiKey[]>('/account/api-keys') });
@@ -189,7 +189,11 @@ function CreateKey({ mailboxes, onClose, onCreated }: { mailboxes: Mailbox[]; on
         <Field label="Your password" hint="Keys keep working after you sign out, so creating one needs your password.">
           <PasswordInput value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
         </Field>
-        {scopes.includes('send') && <Alert tone="warning">Sending through the API counts against your providers' daily limits like any other mail. Send only to people who expect to hear from you.</Alert>}
+        {scopes.includes('send') && (
+          <Alert tone="warning">
+            Sending through the API counts against your providers' daily limits like any other mail. Send only to people who expect to hear from you. For an AI agent (the MCP endpoint), leave Send off unless you need it: anyone who emails you can put instructions in front of the agent.
+          </Alert>
+        )}
       </div>
     </Dialog>
   );

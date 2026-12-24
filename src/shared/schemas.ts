@@ -111,6 +111,8 @@ export const providerPatchSchema = z.object({
   monthlyLimit: z.number().int().min(0).nullable().optional(),
   isDefault: z.boolean().optional(),
   priority: z.number().int().min(0).max(1000).optional(),
+  // Resend: count and show mail other apps send through the account (off by default).
+  sentByOthers: z.boolean().optional(),
 });
 
 const bucketName = z.string().trim().min(3).max(63).regex(/^[a-z0-9][a-z0-9-]*[a-z0-9]$/, 'Bucket names use lowercase letters, digits and dashes.');
@@ -121,15 +123,36 @@ export const r2Schema = z.object({
 });
 export const r2BucketSchema = z.object({ bucket: bucketName });
 
+// A branding asset: an https: URL, or a path on this app ("/x", but not "//host" or "/\host").
+function isBrandingUrl(v: string): boolean {
+  if (v.startsWith('/')) return !v.startsWith('//') && !v.startsWith('/\\');
+  try {
+    return new URL(v).protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+// '' or null clears the setting; a missing field stays missing so saving other settings leaves it alone.
+const brandingUrl = z
+  .string()
+  .trim()
+  .refine((v) => v === '' || isBrandingUrl(v), { message: 'Use an https:// URL or a path starting with /' })
+  .transform((v) => (v === '' ? null : v))
+  .nullable()
+  .optional();
+
 export const settingsSchema = z.object({
   instanceName: z.string().trim().min(1).max(60).optional(),
+  logoUrl: brandingUrl,
+  faviconUrl: brandingUrl,
   maxInboundMb: z.number().int().min(1).max(25).optional(),
   trashRetentionDays: z.number().int().min(1).max(3650).optional(),
   spamRetentionDays: z.number().int().min(1).max(3650).optional(),
   spamPolicy: z.enum(['spam', 'reject', 'off']).optional(),
   remoteImages: z.enum(['block', 'allow']).optional(),
-  tracking: z.enum(['off', 'on']).optional(),
   senderLogos: z.enum(['off', 'on']).optional(),
+  tracking: z.enum(['off', 'on']).optional(),
   autoDomains: z.enum(['off', 'on']).optional(),
   appUrl: z.string().trim().url().max(200).optional(),
 });
@@ -195,6 +218,41 @@ export const filterSchema = z.object({
   }),
   enabled: z.boolean().default(true),
 });
+
+export const NOTIFY_EVENTS = ['received', 'spam'] as const;
+export const NOTIFY_FIELDS = ['to', 'from', 'subject', 'snippet', 'date', 'link'] as const;
+
+export const notifyWebhookSchema = z.object({
+  name: z.string().trim().max(80).default(''),
+  type: z.enum(['discord', 'json']),
+  url: z
+    .string()
+    .trim()
+    .url()
+    .max(500)
+    .refine((u) => u.startsWith('https://'), 'The URL must start with https://.'),
+  addresses: z.array(z.string().trim().toLowerCase().min(3).max(254).regex(/^[^\s@]*@[^\s@]+$/, 'Use a full address or @domain.')).max(50).default([]),
+  events: z.array(z.enum(NOTIFY_EVENTS)).min(1, 'Pick at least one event.').default(['received']),
+  fields: z.array(z.enum(NOTIFY_FIELDS)).min(1, 'Pick at least one field.').default(['to', 'from', 'subject']),
+  enabled: z.boolean().default(true),
+  username: z.string().trim().max(80).default(''),
+  avatarUrl: z
+    .string()
+    .trim()
+    .url()
+    .max(500)
+    .refine((u) => u.startsWith('https://'), 'The image URL must start with https://.')
+    .nullable()
+    .default(null),
+  // A small image pasted or uploaded in the browser, already resized to 256×256.
+  avatarImage: z
+    .string()
+    .max(400_000, 'The image is too large.')
+    .regex(/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/, 'Unsupported image.')
+    .nullable()
+    .default(null),
+});
+export type NotifyWebhookInput = z.infer<typeof notifyWebhookSchema>;
 
 export const noteSchema = z.object({ body: z.string().trim().min(1).max(5000) });
 export const blockSchema = z.object({ pattern: z.string().trim().min(3).max(254), mailboxId: id.nullable().optional() });

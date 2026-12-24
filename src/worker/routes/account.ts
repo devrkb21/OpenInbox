@@ -192,7 +192,6 @@ account.delete('/api-keys/:id', async (c) => {
   await audit(c.env.DB, { userId: user.id, action: 'account.api_key_deleted', target: key.prefix, ip: clientIp(c) });
   return c.json({ ok: true });
 });
-
 account.get('/push/vapid-public-key', async (c) => {
   const keys = await getOrGenerateVapidKeys(c.env);
   return c.json({ publicKey: keys.publicKey });
@@ -253,6 +252,7 @@ account.post('/push/test', async (c) => {
   });
   return c.json({ ok: true, sent: count });
 });
+
 
 // Phones (the OpenInbox mobile app), connected by QR code: services/devices.ts.
 

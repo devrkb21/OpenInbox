@@ -2,12 +2,9 @@
 
 export const APP_NAME = 'OpenInbox';
 
-// Where this version comes from: the "update available" notice, the Sync upstream action and the
-// links to the docs use it. This is the fork whose deploy branch has the Inbox API and what the
-// mobile app needs, so copies made from it must get their updates from it: a sync from
-// sums001/OpenInbox would take those features away.
-export const UPSTREAM_REPO = 'devrkb21/OpenInbox';
-export const UPSTREAM_BRANCH = 'deploy';
+// The upstream repository, used for the in-app "update available" notice. Forks and Deploy
+// button copies keep pointing here so they hear about new releases.
+export const UPSTREAM_REPO = 'sums001/OpenInbox';
 
 // Cloudflare free-plan limits the dashboard measures against. Daily limits reset at 00:00 UTC.
 export const FREE_LIMITS = {
@@ -32,19 +29,21 @@ export const DEFAULT_SETTINGS = {
   spamRetentionDays: 30,
   spamPolicy: 'spam' as SpamPolicy,
   remoteImages: 'block' as RemoteImagesPolicy,
-  tracking: 'off' as TrackingPolicy,
   senderLogos: 'off' as SenderLogosPolicy,
-  autoDomains: 'on' as AutoDomainsPolicy,
+  tracking: 'off' as TrackingPolicy,
+  // Off by default: a zone added to any account the token reaches shouldn't get Email Routing and
+  // DNS changes unless the admin asked for that.
+  autoDomains: 'off' as AutoDomainsPolicy,
 };
 
 export type SpamPolicy = 'spam' | 'reject' | 'off';
 // 'on': every zone the Cloudflare token can reach, in any account, is added and set up by itself.
 export type AutoDomainsPolicy = 'on' | 'off';
 export type RemoteImagesPolicy = 'block' | 'allow';
-// Open and click tracking of all mail people send, for the whole instance.
-export type TrackingPolicy = 'off' | 'on';
 // Senders' BIMI logos next to their mail, for the whole instance.
 export type SenderLogosPolicy = 'off' | 'on';
+// Open and click tracking of all mail people send, for the whole instance.
+export type TrackingPolicy = 'off' | 'on';
 
 export const PROVIDER_TYPES = ['resend', 'brevo', 'mailjet', 'cloudflare', 'smtp'] as const;
 export type ProviderType = (typeof PROVIDER_TYPES)[number];
@@ -144,12 +143,25 @@ export const TOKEN_PERMISSIONS = [
   { key: 'workers_r2', dash: 'workers_r2', id: 'bf7481a1826f439697cb59a20b22293e', type: 'edit', scope: 'Account', name: 'Workers R2 Storage', access: 'Edit', why: 'Create the attachments bucket (optional feature)', optional: true },
 ] as const;
 
-// The dashboard's create-token form for a user token, pre-filled with every permission on all
-// accounts and all zones, so domains in each of the person's Cloudflare accounts can be added
-// (those outside the Worker's account through a relay, services/relay.ts).
-export const USER_TOKENS_URL = 'https://dash.cloudflare.com/profile/api-tokens';
+// The dashboard's create-token form, pre-filled. Only account-owned token links accept permission
+// group IDs (user token links take short keys only), so this makes an account token; ":account"
+// lets the dashboard pick the account. Account tokens also keep working if the person leaves it.
+// This is the default: most installs use one account, and many people are also members of
+// accounts that aren't theirs (an employer's, a client's), which an all-accounts token could change.
+export const ACCOUNT_TOKENS_URL = 'https://dash.cloudflare.com/?to=/:account/api-tokens';
 
 export function tokenTemplateUrl(): string {
+  const keys = TOKEN_PERMISSIONS.map(({ id, type }) => ({ key: id, type }));
+  const params = new URLSearchParams({ permissionGroupKeys: JSON.stringify(keys), name: 'OpenInbox' });
+  return `${ACCOUNT_TOKENS_URL}&${params}`;
+}
+
+// Opt-in, for domains in more than one Cloudflare account: a user token pre-filled with every
+// permission on all accounts and all zones, so domains outside the Worker's account can be added
+// through a relay (services/relay.ts). The user token form takes the short `dash` keys.
+export const USER_TOKENS_URL = 'https://dash.cloudflare.com/profile/api-tokens';
+
+export function allAccountsTokenUrl(): string {
   const keys = TOKEN_PERMISSIONS.map(({ dash, type }) => ({ key: dash, type }));
   const params = new URLSearchParams({ permissionGroupKeys: JSON.stringify(keys), name: 'OpenInbox', accountId: '*', zoneId: 'all' });
   return `${USER_TOKENS_URL}?${params}`;

@@ -7,8 +7,8 @@ import { CSRF_COOKIE } from './session';
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 // CSRF: state-changing requests must come from this origin and echo the CSRF cookie in a header
-// (double submit). Webhooks and relays are exempt; they are authenticated by signatures or secrets. So
-// is the Inbox API, which ignores cookies and takes only an API key in the Authorization header, and
+// (double submit). Webhooks and relays are exempt; they are authenticated by signatures or secrets. So is
+// the Inbox API, which ignores cookies and takes only an API key in the Authorization header, and
 // a phone connecting by QR code, which proves itself with the pairing code.
 export const csrfProtection: MiddlewareHandler<AppBindings> = async (c, next) => {
   const path = c.req.path;

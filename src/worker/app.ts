@@ -21,10 +21,11 @@ import { admin } from './routes/admin';
 import { webhooks } from './routes/webhooks';
 import { devices } from './routes/devices';
 import { api } from './routes/api';
-import { tracking } from './routes/tracking';
 import { apiKeyAuth, requireKeyAdmin } from './auth/api-key';
 import { relay } from './routes/relay';
 import { bimi } from './routes/bimi';
+import { tracking } from './routes/tracking';
+import { handleMcp } from './routes/mcp';
 
 export const app = new Hono<AppBindings>().basePath('/api');
 
@@ -101,7 +102,7 @@ app.use('*', async (c, next) => {
   c.set('settings', await loadSettings(c.env.DB));
   const path = c.req.path;
   c.set('apiKey', null);
-  if (path.startsWith('/api/webhooks/') || path.startsWith('/api/relay/') || path.startsWith('/api/t/') || path.startsWith('/api/bimi/')) return next();
+  if (path.startsWith('/api/webhooks/') || path.startsWith('/api/relay/') || path.startsWith('/api/bimi/') || path.startsWith('/api/t/')) return next();
   // The Inbox API never reads the session cookie; apiKeyAuth sets the user from the key.
   if (path.startsWith('/api/v1/')) {
     if (!(await isSetupComplete(c.env.DB))) throw new HttpError(409, 'setup_required', 'Finish setup first.');
@@ -119,15 +120,18 @@ app.use('*', async (c, next) => {
 app.route('/setup', setup);
 app.route('/auth', auth);
 app.route('/webhooks', webhooks);
-app.route('/relay', relay);
-app.route('/t', tracking);
 app.route('/devices', devices);
+app.route('/relay', relay);
 app.route('/bimi', bimi);
+app.route('/t', tracking);
 
 app.use('/v1/*', apiKeyAuth);
 // A phone with admin access: the web app's admin API, without the routes marked webOnly.
 app.use('/v1/admin/*', requireKeyAdmin);
 app.route('/v1/admin', admin);
+// MCP for AI agents: each tool call runs as an Inbox API request through this app (routes/mcp.ts).
+app.post('/v1/mcp', (c) => handleMcp(c, async (req) => app.fetch(req, c.env, c.executionCtx)));
+app.get('/v1/mcp', (c) => c.json({ error: { code: 'method_not_allowed', message: 'Send MCP requests with POST.' } }, 405));
 app.route('/v1', api);
 
 // A forced password change still allows changing the password (and reading the session).

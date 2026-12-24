@@ -39,7 +39,12 @@ Cookies don't authenticate the API, and API keys don't work for the web app's ow
 
 - **60 requests per minute** per user, across all their keys. Over that, the API answers `429`
   with a `Retry-After` header (seconds). Poll every minute or so rather than continuously: each
-  request uses some of the free plan's daily database budget.
+  request reads from the database, which has a daily limit on the free plan.
+- **Changes: about 5,000 conversations or 350 sent messages a day** per user, across all their
+  keys (a mix counts together, and each recipient counts a little). The free plan's database accepts 100,000 written rows a day for
+  the whole instance, incoming mail included, and this keeps one script from using them up. Over
+  that, changes answer `429` with the code `daily_limit` and a `Retry-After` header; reading keeps
+  working.
 - Sent mail counts against your sending providers' daily and monthly limits, exactly like mail
   sent from the web app, and falls back between providers the same way.
 - Cloudflare's free plan allows 100,000 Worker requests a day for the whole instance.
@@ -64,7 +69,7 @@ Errors use HTTP status codes and a JSON body:
 | `403` | The key lacks the permission, or you can read the mailbox but not send from it. `web_only`: an admin route that only the web app can call |
 | `404` | Not found, or outside the key's mailboxes |
 | `409` | Not possible in this setup, e.g. `attachments_disabled`, `no_provider` |
-| `429` | Rate limited |
+| `429` | Too many requests this minute (`rate_limited`) or changes today (`daily_limit`) |
 
 ## Endpoints
 
@@ -141,6 +146,8 @@ Messages in the order they became visible: received mail when it is stored, sent
 sent (a scheduled message appears once it goes out), newest last. Made for polling: keep the
 `nextCursor` from each response and pass it next time to get only what is new. The order is the
 order the database stored them in, so messages that arrive at the same moment are never skipped.
+It covers messages from after the instance was updated to a version with the API; for older mail
+use `GET /threads` or `GET /search`.
 
 | Query | |
 | --- | --- |
@@ -148,7 +155,7 @@ order the database stored them in, so messages that arrive at the same moment ar
 | `direction` | `in` (received) or `out` (sent) |
 | `folder` | `inbox`, `archive`, `spam` or `trash` |
 | `cursor` | `nextCursor` from the previous response. Treat it as an opaque string. |
-| `since` | Instead of `cursor`, on the first request: start with messages from this time (milliseconds since the epoch). `since=<now>` returns nothing yet and a cursor to poll from. Without either, polling starts at the oldest message. |
+| `since` | Instead of `cursor`, on the first request: start with messages that became visible at this time or later (milliseconds since the epoch). `since=<now>` returns nothing yet and a cursor to poll from. Without either, polling starts at the oldest message it covers. |
 | `limit` | 1–100, default 50 |
 
 ```json
@@ -255,6 +262,67 @@ For a phone's own key (`kind` `device`): deletes it, so the phone leaves Setting
 mobile app calls it when you remove the account from the phone. Any other key gets `409`; delete
 those in Settings > API keys. Returns `{ "ok": true }`.
 
+## Admin API
+
+`/api/v1/admin/*` is the admin API of the web app (Admin in the menu), for the OpenInbox mobile
+app: the same endpoints, requests and responses as `/api/admin/*`, called with a key instead of
+the web app's cookie. For example `GET /admin/overview`, `GET /admin/users`,
+`PATCH /admin/users/{id}`, `POST /admin/mailboxes` or `PATCH /admin/settings`. They are made for
+OpenInbox's own apps and may change between versions.
+
+A request needs both:
+
+- **The `admin` permission.** An admin or owner gives it to a phone while allowing it to connect
+  (Settings → Devices → Connect a phone → Admin access), and can take it away there at any time;
+  the phone keeps its mail. Keys made by hand never have it.
+- **An admin account, right now.** The user's role is checked on every request: when an admin
+  is made a member, their phones lose the admin API at once (`403`), though they keep their mail.
+
+Changes to the server's credentials stay in the web app, where you sign in with your password.
+These answer `403` with the code `web_only`:
+
+| Endpoint | Why |
+| --- | --- |
+| `POST /admin/cloudflare/token` | Replaces the Cloudflare API token |
+| `POST /admin/storage/r2` | Sets the R2 access keys for attachments |
+| `POST /admin/reencrypt` | Re-encrypts every stored secret (key rotation) |
+| `POST /admin/providers` | Adds a sending provider with its API key or SMTP password. Cloudflare, which has no key, is allowed |
+| `PATCH /admin/providers/{id}` with `config` | Changes a provider's keys. Its name, limits, order and default may change |
+| `POST /admin/providers/{id}/webhook` | Registers the delivery webhook again, with a new signing secret |
+| `POST /admin/providers/{id}/webhook-secret` | Sets a webhook's signing secret |
+
+No admin endpoint shows the server's credentials: provider and R2 keys appear masked, as in the
+web app.
+
+## MCP for AI agents
+
+`POST /api/v1/mcp` is an [MCP](https://modelcontextprotocol.io) server (stateless Streamable HTTP, JSON responses), so an AI agent such as Claude can read and handle your mail. It takes a normal API key as `Authorization: Bearer`, and the key's permissions decide which tools the agent gets:
+
+| Permission | Tools |
+| --- | --- |
+| `read` | `list_mailboxes`, `list_conversations`, `search`, `read_conversation` |
+| `modify` | `update_conversations`: read, unread, star, archive, label, snooze, Spam or Trash. Nothing is deleted for good |
+| `send` | `send_message`, also as a reply with `inReplyTo` |
+
+For example, in an MCP client that takes a URL and headers:
+
+```json
+{
+  "mcpServers": {
+    "openinbox": {
+      "type": "http",
+      "url": "https://mail.example.com/api/v1/mcp",
+      "headers": { "Authorization": "Bearer oik_..." }
+    }
+  }
+}
+```
+
+Each tool call runs as one API request, with the same mailbox limits, rate limit and daily write allowance. Requests that aren't tool calls also count toward the rate limit.
+
+> [!WARNING]
+> Anyone can write the mail that lands in your inbox, and an agent reads all of it. Give an agent a key with `read`, or `read` and `modify`, limited to the mailboxes it needs. Add `send` only if you want it to send mail on its own.
+
 ## Tracking
 
 An admin can turn on tracking for the whole instance in **Admin → Settings → Open and click
@@ -300,37 +368,6 @@ Keep in mind:
 - Tracking pixels and redirected links make spam filters more suspicious, especially for cold
   mail from a new domain. Replies are the more reliable signal.
 - Some laws (for example GDPR and ePrivacy in the EU) require consent for tracking pixels.
-## Admin API
-
-`/api/v1/admin/*` is the admin API of the web app (Admin in the menu), for the OpenInbox mobile
-app: the same endpoints, requests and responses as `/api/admin/*`, called with a key instead of
-the web app's cookie. For example `GET /admin/overview`, `GET /admin/users`,
-`PATCH /admin/users/{id}`, `POST /admin/mailboxes` or `PATCH /admin/settings`. They are made for
-OpenInbox's own apps and may change between versions.
-
-A request needs both:
-
-- **The `admin` permission.** An admin or owner gives it to a phone while allowing it to connect
-  (Settings → Devices → Connect a phone → Admin access), and can take it away there at any time;
-  the phone keeps its mail. Keys made by hand never have it.
-- **An admin account, right now.** The user's role is checked on every request: when an admin
-  is made a member, their phones lose the admin API at once (`403`), though they keep their mail.
-
-Changes to the server's credentials stay in the web app, where you sign in with your password.
-These answer `403` with the code `web_only`:
-
-| Endpoint | Why |
-| --- | --- |
-| `POST /admin/cloudflare/token` | Replaces the Cloudflare API token |
-| `POST /admin/storage/r2` | Sets the R2 access keys for attachments |
-| `POST /admin/reencrypt` | Re-encrypts every stored secret (key rotation) |
-| `POST /admin/providers` | Adds a sending provider with its API key or SMTP password. Cloudflare, which has no key, is allowed |
-| `PATCH /admin/providers/{id}` with `config` | Changes a provider's keys. Its name, limits, order and default may change |
-| `POST /admin/providers/{id}/webhook` | Registers the delivery webhook again, with a new signing secret |
-| `POST /admin/providers/{id}/webhook-secret` | Sets a webhook's signing secret |
-
-No admin endpoint shows the server's credentials: provider and R2 keys appear masked, as in the
-web app.
 
 ## Example: answer new mail from a script
 
