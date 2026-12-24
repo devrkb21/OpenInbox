@@ -2,6 +2,8 @@
 // built it (the Deploy button's `npm run deploy`, the dashboard's plain `npx wrangler deploy`, or
 // Sync upstream). It keeps wrangler's own bookkeeping table, so `wrangler d1 migrations apply`
 // and the Worker never apply a migration twice.
+import { adoptRenamedMigrations } from './renamed-migrations';
+
 const files = import.meta.glob<string>('./migrations/*.sql', { query: '?raw', import: 'default', eager: true });
 
 export const MIGRATIONS = Object.entries(files)
@@ -34,7 +36,14 @@ async function appliedNames(db: D1Database): Promise<Set<string>> {
 }
 
 export async function migrate(db: D1Database): Promise<string[]> {
-  const applied = await appliedNames(db);
+  let applied = await appliedNames(db);
+  try {
+    if (await adoptRenamedMigrations(db, applied)) applied = await appliedNames(db);
+  } catch (e) {
+    // Another isolate may have done it at the same moment.
+    applied = await appliedNames(db);
+    if (!applied.has('0011_provider_sent.sql')) throw e;
+  }
   const ran: string[] = [];
   for (const m of MIGRATIONS) {
     if (applied.has(m.name)) continue;
